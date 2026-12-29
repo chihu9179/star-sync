@@ -1,0 +1,102 @@
+name: Sync Starred Repos
+
+# 每 15 分钟读取一次「我 Star 的仓库」列表：
+# - 没备份过的：自动在本人账号下新建私有仓库并完整镜像
+# - 已备份过的：上游有新推送才同步（强推镜像，内容与上游完全一致）
+# 依赖仓库 Settings → Secrets and variables → Actions 里的 SYNC_TOKEN
+# （classic PAT，需要 repo 和 workflow 两个权限）
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: star-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Mirror starred repositories to private repos
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          OWNER: chihu9179
+          MAX_SIZE_KB: '500000'
+        run: |
+          set -uo pipefail
+          gh auth setup-git
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+
+          if ! gh api '/user/starred?per_page=100' --paginate --jq '.[] | [.full_name, ((.size // 0) | tostring), (.pushed_at // "")] | @tsv' > "$work/starred.tsv"; then
+            echo "获取 Star 列表失败，请检查 SYNC_TOKEN 是否有效、是否具备 repo 权限"
+            exit 1
+          fi
+
+          total=$(wc -l < "$work/starred.tsv")
+          echo "已 Star 仓库数: $total"
+          ok=0
+          skipped=0
+          failed=0
+
+          while IFS=$'\t' read -r full_name size pushed_at; do
+            [ -n "$full_name" ] || continue
+            owner="${full_name%%/*}"
+            name="${full_name##*/}"
+
+            if [ "${owner,,}" = "${OWNER,,}" ]; then
+              echo "跳过自己的仓库: $full_name"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            if [ "${size:-0}" -gt "$MAX_SIZE_KB" ]; then
+              echo "跳过超大仓库(${size}KB): $full_name"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            marker="Auto mirror of ${full_name} (starred backup)"
+            target="$name"
+
+            if gh repo view "$OWNER/$target" --json description --jq '.description // ""' > "$work/desc.txt" 2>/dev/null; then
+              if [ "$(cat "$work/desc.txt")" != "$marker" ]; then
+                target="${owner}-${name}"
+                if gh repo view "$OWNER/$target" --json description --jq '.description // ""' > "$work/desc.txt" 2>/dev/null; then
+                  if [ "$(cat "$work/desc.txt")" != "$marker" ]; then
+                    echo "跳过（仓库重名）: $full_name"
+                    skipped=$((skipped + 1))
+                    continue
+                  fi
+                fi
+              fi
+            fi
+
+            if ! gh repo view "$OWNER/$target" --json name >/dev/null 2>&1; then
+              gh repo create "$target" --private --description "$marker" >/dev/null && echo "新建私有仓库: $target"
+            fi
+
+            target_pushed="$(gh api "repos/$OWNER/$target" --jq '.pushed_at // ""' 2>/dev/null || true)"
+            if [ -n "$target_pushed" ] && [[ ! "$pushed_at" > "$target_pushed" ]]; then
+              echo "已是最新: $full_name -> $target"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            echo "开始同步: $full_name -> $target"
+            rm -rf "$work/mirror.git"
+            if git clone --bare --quiet "https://github.com/${full_name}.git" "$work/mirror.git" && git --git-dir="$work/mirror.git" push --prune --force "https://github.com/$OWNER/$target.git" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' >/dev/null 2>&1; then
+              echo "同步完成: $full_name"
+              ok=$((ok + 1))
+            else
+              echo "同步失败: $full_name"
+              failed=$((failed + 1))
+            fi
+          done < "$work/starred.tsv"
+
+          echo "本次结果: 同步 $ok，跳过 $skipped，失败 $failed"
