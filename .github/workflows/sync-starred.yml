@@ -3,6 +3,7 @@ name: Sync Starred Repos
 # 每 15 分钟读取一次「我 Star 的仓库」列表：
 # - 没备份过的：自动在本人账号下新建私有仓库并完整镜像（遇到创建仓库限流时等待后重试）
 # - 已备份过的：上游有新推送才同步（强推镜像，内容与上游完全一致）
+# - 推送到 main 时也会顺便触发一次同步
 # 依赖仓库 Settings → Secrets and variables → Actions 里的 SYNC_TOKEN
 # （classic PAT，需要 repo 和 workflow 两个权限）
 
@@ -10,6 +11,9 @@ on:
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
