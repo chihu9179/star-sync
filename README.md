@@ -28,6 +28,37 @@
 
 ## 调整频率
 
-改 `.github/workflows/sync-starred.yml` 里的 `cron: '*/15 * * * *'`。
+改 `.github/workflows/sync-starred.yml` 里的 `cron: '7,22,37,52 * * * *'`。
 
 本仓库保持公开时，Actions 标准运行器免费；如果改成私有，运行时间会占用账号每月的免费计算额度（GitHub Free 每月 $12，约 2000 分钟 Linux）。
+
+## 公有 / 私有仓库互转步骤
+
+### 普通仓库改私有（公开 → 私有）
+
+1. 打开仓库的 Settings → General，滚动到页面最底部 Danger Zone
+2. 点「Change visibility / 更改可见性」→ 选「Private / 更改为私人」
+3. 按提示确认（可能要再输入仓库名或重新验证密码/通行密钥）
+4. 完成后仓库名旁边会出现锁形图标
+
+注意：改私有只隐藏你自己的仓库；别人已有的公开 fork 仍公开，并会脱离你的仓库；Star 数、Watcher 会被清空；免费账户下 GitHub Pages 会下线；公开期间被复制、缓存的内容不会因此消失。
+
+### 普通仓库改公开（私有 → 公开）
+
+1. 同样在 Settings → General → Danger Zone →「更改可见性」
+2. 选「Public / 更改为公开」，按提示确认
+3. 公开前先检查完整提交历史里有没有密钥、密码、内部资料；公开后所有人都能看到
+
+### Fork 仓库不能直接改可见性
+
+GitHub 规定 Fork 的可见性跟随仓库网络：
+
+- 公开仓库的 Fork 不能单独改私有：先 Settings → Danger Zone →「Leave fork network / 离开分支网络」（不可逆），刷新页面后再按上面步骤改私有
+- 私有仓库的 Fork 不能单独改公开：同样要先脱离 Fork 网络，再改公开
+- 脱离后不能连回 Fork 网络，也不能再直接向原仓库提 PR
+
+### 改可见性对 star-sync 的影响
+
+- 把某个已镜像的私有仓库改成公开：同步不受影响，程序按仓库描述里的 `Auto mirror` 标记识别
+- 公开镜像需遵守原仓库许可证（例如 GPL-3.0 要保留 LICENSE 和来源说明）
+- star-sync 本仓库不要改成私有，否则 Actions 运行时间会计入每月免费额度；它没有放任何秘密，保持公开即可
