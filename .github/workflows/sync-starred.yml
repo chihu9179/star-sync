@@ -8,7 +8,7 @@ name: Sync Starred Repos
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -100,3 +100,20 @@ jobs:
           done < "$work/starred.tsv"
 
           echo "本次结果: 同步 $ok，跳过 $skipped，失败 $failed"
+
+      - name: Keep repository active (1st of each month)
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          # 公开仓库 60 天无提交会被 GitHub 自动停用定时任务，每月 1 号提交一次心跳文件保持活跃
+          if [ "$(date -u +%d)" = "01" ]; then
+            content="$(date -u +%Y-%m-%d) heartbeat"
+            b64="$(printf '%s' "$content" | base64 -w0)"
+            sha="$(gh api "repos/chihu9179/star-sync/contents/.heartbeat" --jq '.sha // ""' 2>/dev/null || true)"
+            if [ -n "$sha" ]; then
+              gh api -X PUT "repos/chihu9179/star-sync/contents/.heartbeat" -f message="chore: heartbeat" -f content="$b64" -f sha="$sha" -f branch=main >/dev/null || true
+            else
+              gh api -X PUT "repos/chihu9179/star-sync/contents/.heartbeat" -f message="chore: heartbeat" -f content="$b64" -f branch=main >/dev/null || true
+            fi
+          fi
