@@ -81,8 +81,10 @@ jobs:
               gh repo create "$target" --private --description "$marker" >/dev/null && echo "新建私有仓库: $target"
             fi
 
+            # 新建的空仓库 pushed_at 等于创建时间，会被误判为比上游新；用提交数判断是否为空仓库
+            target_commits="$(gh api "repos/$OWNER/$target/commits?per_page=1" --jq 'length' 2>/dev/null || echo 0)"
             target_pushed="$(gh api "repos/$OWNER/$target" --jq '.pushed_at // ""' 2>/dev/null || true)"
-            if [ -n "$target_pushed" ] && [[ ! "$pushed_at" > "$target_pushed" ]]; then
+            if [ "${target_commits:-0}" -gt 0 ] && [ -n "$target_pushed" ] && [[ ! "$pushed_at" > "$target_pushed" ]]; then
               echo "已是最新: $full_name -> $target"
               skipped=$((skipped + 1))
               continue
