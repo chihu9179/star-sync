@@ -1,7 +1,7 @@
 name: Sync Starred Repos
 
 # 每 15 分钟读取一次「我 Star 的仓库」列表：
-# - 没备份过的：自动在本人账号下新建私有仓库并完整镜像
+# - 没备份过的：自动在本人账号下新建私有仓库并完整镜像（遇到创建仓库限流时等待后重试）
 # - 已备份过的：上游有新推送才同步（强推镜像，内容与上游完全一致）
 # 依赖仓库 Settings → Secrets and variables → Actions 里的 SYNC_TOKEN
 # （classic PAT，需要 repo 和 workflow 两个权限）
@@ -44,6 +44,8 @@ jobs:
           ok=0
           skipped=0
           failed=0
+          # 本次运行中因「创建仓库限流」等待的总预算（秒），避免一个作业里无限等待
+          wait_left=3600
 
           while IFS=$'\t' read -r full_name size pushed_at; do
             [ -n "$full_name" ] || continue
@@ -78,7 +80,38 @@ jobs:
             fi
 
             if ! gh repo view "$OWNER/$target" --json name >/dev/null 2>&1; then
-              gh repo create "$target" --private --description "$marker" >/dev/null && echo "新建私有仓库: $target"
+              # 新建私有仓库；遇到 GitHub「创建仓库太多太快」的次级限流时等待后重试（单次最多等 900 秒，整次运行总预算 3600 秒）
+              create_ok=0
+              wait_s=60
+              while true; do
+                create_err="$(gh repo create "$target" --private --description "$marker" 2>&1 >/dev/null || true)"
+                if gh repo view "$OWNER/$target" --json name >/dev/null 2>&1; then
+                  echo "新建私有仓库: $target"
+                  create_ok=1
+                  break
+                fi
+                if ! printf '%s' "$create_err" | grep -qiE 'too many repos|too quickly|rate limit|secondary|abuse|try again'; then
+                  echo "新建私有仓库失败: $target"
+                  printf '%s\n' "$create_err" | tail -n 3
+                  break
+                fi
+                if [ "$wait_left" -le 0 ]; then
+                  echo "新建私有仓库失败（本次运行 3600 秒等待预算已用完）: $target"
+                  break
+                fi
+                [ "$wait_s" -gt "$wait_left" ] && wait_s="$wait_left"
+                echo "创建仓库触发限流，等待 ${wait_s} 秒后重试（剩余等待预算 ${wait_left} 秒）: $target"
+                sleep "$wait_s"
+                wait_left=$((wait_left - wait_s))
+                if [ "$wait_s" -lt 900 ]; then
+                  wait_s=$((wait_s * 2))
+                  [ "$wait_s" -gt 900 ] && wait_s=900
+                fi
+              done
+              if [ "$create_ok" -ne 1 ]; then
+                failed=$((failed + 1))
+                continue
+              fi
             fi
 
             # 新建的空仓库 pushed_at 等于创建时间，会被误判为比上游新；用提交数判断是否为空仓库
